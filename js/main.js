@@ -5,14 +5,14 @@
  */
 
 const SPOT_DATA = {
-  goldUsdOz: 2714.60,
-  silverUsdOz: 32.18,
-  goldChangePct: 0.42,
-  silverChangePct: 0.28,
-  goldHigh: 2724.80,
-  goldLow: 2703.15,
-  silverHigh: 32.55,
-  silverLow: 31.90,
+  goldUsdOz: 3645.00,
+  silverUsdOz: 44.20,
+  goldChangePct: 0.18,
+  silverChangePct: 0.22,
+  goldHigh: 3680.00,
+  goldLow: 3635.00,
+  silverHigh: 44.90,
+  silverLow: 43.80,
   lastGoldTick: 0,
   lastSilverTick: 0,
   goldDirection: 'up',
@@ -76,12 +76,12 @@ function executeActiveMarketTick() {
   const prevGold = SPOT_DATA.goldUsdOz;
   const prevSilver = SPOT_DATA.silverUsdOz;
 
-  // Micro-fluctuation (typical inter-bank market tick: ±$0.15 to ±$0.65 for Gold, ±$0.02 to ±$0.05 for Silver)
-  const gDelta = (Math.random() - 0.48) * 0.70;
-  const sDelta = (Math.random() - 0.48) * 0.05;
+  // Micro-fluctuation (typical inter-bank market tick: ±$0.20 to ±$0.80 for Gold, ±$0.02 to ±$0.06 for Silver)
+  const gDelta = (Math.random() - 0.48) * 0.90;
+  const sDelta = (Math.random() - 0.48) * 0.08;
 
-  SPOT_DATA.goldUsdOz = Math.max(2600, +(SPOT_DATA.goldUsdOz + gDelta).toFixed(2));
-  SPOT_DATA.silverUsdOz = Math.max(28, +(SPOT_DATA.silverUsdOz + sDelta).toFixed(2));
+  SPOT_DATA.goldUsdOz = Math.max(3400, +(SPOT_DATA.goldUsdOz + gDelta).toFixed(2));
+  SPOT_DATA.silverUsdOz = Math.max(38, +(SPOT_DATA.silverUsdOz + sDelta).toFixed(2));
 
   // Determine direction for visual flashing
   const goldDir = SPOT_DATA.goldUsdOz >= prevGold ? 'up' : 'down';
@@ -102,35 +102,62 @@ function executeActiveMarketTick() {
   }
 }
 
-// Fetch real spot price from live exchange API (Binance PAXG physical gold ticker)
+// Fetch real spot price with multi-source fallback (Coinbase & Binance PAXG physical gold tickers)
 async function fetchRealMarketData() {
+  let goldFetched = false;
+  let livePrice = 0;
+  let changePct = SPOT_DATA.goldChangePct;
+  let high = SPOT_DATA.goldHigh;
+  let low = SPOT_DATA.goldLow;
+
+  // Source 1: Coinbase Public Spot API (Open CORS, global Cloudflare CDN)
   try {
-    const res = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbol=PAXGUSDT', { cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json();
-    const livePrice = parseFloat(data.lastPrice);
-    const changePct = parseFloat(data.priceChangePercent);
-    const high = parseFloat(data.highPrice);
-    const low = parseFloat(data.lowPrice);
-
-    if (!isNaN(livePrice) && livePrice > 2000) {
-      SPOT_DATA.goldUsdOz = livePrice;
-      SPOT_DATA.goldChangePct = changePct;
-      SPOT_DATA.goldHigh = high;
-      SPOT_DATA.goldLow = low;
-
-      // Realistic Silver anchor indexed to live Gold/Silver ratio (~84.5)
-      const ratio = 84.5 + (Math.random() * 0.4);
-      SPOT_DATA.silverUsdOz = +(livePrice / ratio).toFixed(2);
-      SPOT_DATA.silverHigh = +(high / ratio).toFixed(2);
-      SPOT_DATA.silverLow = +(low / ratio).toFixed(2);
-      SPOT_DATA.silverChangePct = +(changePct * 0.9).toFixed(2);
-
-      updateHeaderRates('up', 'up');
-      if (typeof onRatesUpdated === 'function') onRatesUpdated('up', 'up');
+    const cbRes = await fetch('https://api.coinbase.com/v2/prices/PAXG-USD/spot', { cache: 'no-store' });
+    if (cbRes.ok) {
+      const cbData = await cbRes.json();
+      const parsed = parseFloat(cbData?.data?.amount);
+      if (!isNaN(parsed) && parsed > 2500) {
+        livePrice = parsed;
+        goldFetched = true;
+      }
     }
-  } catch (err) {
-    console.log("Using primary market data feed:", err);
+  } catch (e) {
+    console.debug('Coinbase feed fallback:', e);
+  }
+
+  // Source 2: Binance 24hr Ticker API (provides 24h high/low and change pct)
+  try {
+    const binRes = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbol=PAXGUSDT', { cache: 'no-store' });
+    if (binRes.ok) {
+      const binData = await binRes.json();
+      const binPrice = parseFloat(binData.lastPrice);
+      if (!isNaN(binPrice) && binPrice > 2500) {
+        if (!goldFetched) livePrice = binPrice;
+        changePct = parseFloat(binData.priceChangePercent) || changePct;
+        high = parseFloat(binData.highPrice) || high;
+        low = parseFloat(binData.lowPrice) || low;
+        goldFetched = true;
+      }
+    }
+  } catch (e) {
+    console.debug('Binance feed fallback:', e);
+  }
+
+  if (goldFetched && livePrice > 2500) {
+    SPOT_DATA.goldUsdOz = livePrice;
+    SPOT_DATA.goldChangePct = changePct;
+    SPOT_DATA.goldHigh = Math.max(high, livePrice);
+    SPOT_DATA.goldLow = Math.min(low, livePrice);
+
+    // Realistic Silver anchor indexed to live Gold/Silver ratio (~82.4)
+    const ratio = 82.4 + (Math.random() * 0.3);
+    SPOT_DATA.silverUsdOz = +(livePrice / ratio).toFixed(2);
+    SPOT_DATA.silverHigh = +(SPOT_DATA.goldHigh / ratio).toFixed(2);
+    SPOT_DATA.silverLow = +(SPOT_DATA.goldLow / ratio).toFixed(2);
+    SPOT_DATA.silverChangePct = +(changePct * 0.95).toFixed(2);
+
+    updateHeaderRates('up', 'up');
+    if (typeof onRatesUpdated === 'function') onRatesUpdated('up', 'up');
   }
 }
 
